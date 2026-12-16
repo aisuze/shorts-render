@@ -33,11 +33,11 @@ export const LIGHTS: Record<"day" | "golden" | "night", LightPreset> = {
   },
   night: {
     az: 180, el: 62,
-    lit: [0.34, 0.40, 0.55], shade: [0.035, 0.05, 0.11], lift: [0, 0, 0.015], lambert: 0.3, sideK: 0.7, term: 0.25,
-    charTint: [0.88, 0.95, 1.0], charShade: 0.5, charGrad: 0.06, bodyGrad: 0.16, sideTint: [0.75, 0.82, 0.95],
-    blob: [0.08, 0.09, 0.14], actorShadow: false,
-    top: "#05070d", hor: "#0a1018", skyCurve: [0.0, 0.5, 0.6], fog: "#04060a", fogNear: 6, fogFar: 55, sunDisc: "#000000",
-    sunCol: "#5d6f96", sunI: 0.55, sky: "#0a1018", ground: "#05070d", hemiI: 0.5,
+    lit: [0.55, 0.62, 0.78], shade: [0.06, 0.08, 0.16], lift: [0, 0, 0.015], lambert: 0.3, sideK: 0.7, term: 0.25,
+    charTint: [0.95, 1.0, 1.05], charShade: 0.5, charGrad: 0.06, bodyGrad: 0.16, sideTint: [0.75, 0.82, 0.95],
+    blob: [0.14, 0.16, 0.24], actorShadow: false,
+    top: "#0a0e16", hor: "#101826", skyCurve: [0.0, 0.5, 0.6], fog: "#070b12", fogNear: 10, fogFar: 75, sunDisc: "#000000",
+    sunCol: "#7a8cb8", sunI: 0.9, sky: "#101826", ground: "#0a0f18", hemiI: 0.75,
     bias: -0.00025, normalBias: 0.015,
   },
 };

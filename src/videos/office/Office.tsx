@@ -4,7 +4,7 @@
 // Everything is lit with LIGHTS.night and graded with GRADES.night. Indonesian narration audio is voice.mp3.
 import React, { useMemo } from "react";
 import * as THREE from "three";
-import { AbsoluteFill, Audio, getInputProps, staticFile, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Audio, getInputProps, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { ThreeCanvas } from "@remotion/three";
 import { useThree } from "@react-three/fiber";
 import { EffectComposer } from "@react-three/postprocessing";
@@ -14,6 +14,7 @@ import { LensBlur, GrainEffect } from "./lensblur";
 import { GradeEffect, GRADES, GRADE_STRENGTH, gradeFor } from "./grade";
 import { LIGHTS } from "./lights";
 import { twoTone, TONE, CHAR } from "./shade";
+import { Pool, Actor, Fx, cardOf, blobReq, ZOM_EXPR, WK_EXPR } from "./cast";
 
 export const OFFICE_FRAMES = 2035;
 const XFADE = 6;
@@ -65,7 +66,18 @@ const SHOTS: Shot[] = [
 ];
 
 // ---------------- figures ----------------
-type Figure = { g: THREE.Group; body: THREE.Mesh; head: THREE.Mesh };
+type Limb = { pivot: THREE.Group; mesh: THREE.Mesh };
+type Figure = {
+  g: THREE.Group; body: THREE.Mesh; head: THREE.Mesh;
+  armL: Limb; armR: Limb; legL: Limb; legR: Limb; zombie: boolean;
+};
+const limb = (mesh: THREE.Mesh, px: number, py: number, pz: number): Limb => {
+  const pivot = new THREE.Group();
+  pivot.position.set(px, py, pz);
+  mesh.position.set(0, -0.275, 0); // mesh hangs below the pivot
+  pivot.add(mesh);
+  return { pivot, mesh };
+};
 const figure = (shirt: string, skin: string, zombie: boolean): Figure => {
   const g = new THREE.Group();
   const skinM = lam(skin);
@@ -78,49 +90,65 @@ const figure = (shirt: string, skin: string, zombie: boolean): Figure => {
   head.rotation.z = zombie ? 0.18 : 0;
   head.castShadow = true;
   g.add(body, head);
-  const armGeo = new THREE.BoxGeometry(0.09, 0.55, 0.09);
-  for (const s of [-1, 1]) {
-    const arm = new THREE.Mesh(armGeo, shirtM);
-    if (zombie) {
-      arm.position.set(s * 0.26, 1.18, 0.28);
-      arm.rotation.x = -Math.PI / 2 + 0.25;
-    } else {
-      arm.position.set(s * 0.28, 1.02, 0);
-      arm.rotation.z = s * 0.06;
+  if (zombie) {
+    // pale emissive eyes so faces read in the dark
+    const eyeM = new THREE.MeshBasicMaterial({ color: new THREE.Color("#cfe0ff").multiplyScalar(1.6) });
+    for (const s of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), eyeM);
+      eye.position.set(s * 0.06, 1.63, 0.19);
+      g.add(eye);
     }
-    arm.castShadow = true;
-    g.add(arm);
   }
+  const armGeo = new THREE.BoxGeometry(0.09, 0.55, 0.09);
+  const mkArm = (s: number): Limb => {
+    const arm = new THREE.Mesh(armGeo, shirtM);
+    arm.castShadow = true;
+    if (zombie) {
+      const l = limb(arm, s * 0.26, 1.45, 0);
+      l.pivot.rotation.x = -Math.PI / 2 + 0.25;
+      return l;
+    }
+    const l = limb(arm, s * 0.28, 1.3, 0);
+    l.pivot.rotation.z = s * 0.06;
+    return l;
+  };
+  const armL = mkArm(-1), armR = mkArm(1);
+  g.add(armL.pivot, armR.pivot);
   const legGeo = new THREE.BoxGeometry(0.11, 0.55, 0.11);
   const pantsM = lam(zombie ? "#3a4452" : "#22262e");
-  for (const s of [-1, 1]) {
+  const mkLeg = (s: number): Limb => {
     const leg = new THREE.Mesh(legGeo, pantsM);
-    leg.position.set(s * 0.11, 0.3, 0);
     leg.castShadow = true;
-    g.add(leg);
-  }
-  return { g, body, head };
+    return limb(leg, s * 0.11, 0.55, 0);
+  };
+  const legL = mkLeg(-1), legR = mkLeg(1);
+  g.add(legL.pivot, legR.pivot);
+  return { g, body, head, armL, armR, legL, legR, zombie };
 };
 
 // ---------------- the world ----------------
 class OfficeWorld {
   root = new THREE.Group();
-  moon = new THREE.DirectionalLight("#5d6f96", 0.55);
-  hemi = new THREE.HemisphereLight("#0a1018", "#05070d", 0.5);
+  moon = new THREE.DirectionalLight("#7a8cb8", 0.9);
+  hemi = new THREE.HemisphereLight("#101826", "#0a0f18", 0.75);
   panels: THREE.Mesh[] = [];
-  panelBright = new THREE.Color("#cfe0ff").multiplyScalar(2.4);
+  panelBright = new THREE.Color("#cfe0ff").multiplyScalar(3.2);
   panelDim = new THREE.Color("#223044").multiplyScalar(0.12);
   zombies: Figure[] = [];
   workers: Figure[] = [];
+  pool: Pool | null = null;
+  zombieCards: { a: Actor; fx: Fx; i: number }[] = [];
+  workerCards: { a: Actor; fx: Fx; i: number; x: number; z: number }[] = [];
+  workerSpots: [number, number, number][] = [];
   liftL: THREE.Mesh | null = null;
   liftR: THREE.Mesh | null = null;
   exitDoor = new THREE.Group();
   exitRed = new THREE.PointLight("#ff2a20", 0, 10, 2);
   flickerMat: THREE.MeshBasicMaterial | null = null;
-  flickerBase = new THREE.Color("#3fa0c8").multiplyScalar(1.6);
+  flickerBase = new THREE.Color("#3fa0c8").multiplyScalar(2.4);
   cctvCtx: CanvasRenderingContext2D | null = null;
   cctvTex: THREE.CanvasTexture | null = null;
-  private fog = new THREE.Fog("#04060a", 6, 55);
+  private fog = new THREE.Fog("#070b12", 10, 75);
   private look = new THREE.Vector3();
 
   constructor() {
@@ -164,8 +192,8 @@ class OfficeWorld {
     r.add(backWall);
 
     // desks with emissive monitors + workers (open office, z 3..17)
-    const monitorM = glow("#7fd4ff", 1.5);
-    const screenOffM = glow("#0e141c", 0.5);
+    const monitorM = glow("#7fd4ff", 2.6);
+    const screenOffM = glow("#1a2634", 0.9);
     const shirtCols = ["#c85a4a", "#3a7ec8", "#c8a03a", "#4aa66a", "#8a5ac8"];
     let wi = 0;
     for (let zi = 0; zi < 4; zi++) {
@@ -187,12 +215,8 @@ class OfficeWorld {
         const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.3), (xi + zi) % 3 === 0 ? screenOffM : monitorM);
         scr.position.set(x, 1.0, z - 0.265);
         r.add(scr);
-        if ((xi + zi * 2) % 4 === 0 && wi < shirtCols.length) {
-          const w = figure(shirtCols[wi], "#d8a878", false);
-          w.g.position.set(x, 0, z + 0.15);
-          w.g.rotation.y = Math.PI;
-          r.add(w.g);
-          this.workers.push(w);
+        if ((xi + zi * 2) % 4 === 0 && wi < 3) {
+          this.workerSpots.push([x, z + 0.15, wi]);
           wi++;
         }
       }
@@ -247,7 +271,7 @@ class OfficeWorld {
     }
     const screenCols = ["#3fa0c8", "#2a78a0", "#4ab0a8", "#3a88b8", "#2a6890", "#3fa0c8"];
     screenCols.forEach((c, i) => {
-      const m = i === 1 ? glow(c, 1.6) : glow(c, 1.6);
+      const m = i === 1 ? glow(c, 2.8) : glow(c, 2.6);
       if (i === 1) this.flickerMat = m as THREE.MeshBasicMaterial;
       const s = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.7), m);
       s.position.set(-7.98, 2.4 - Math.floor(i / 3) * 0.9, -12.2 + (i % 3) * 1.6);
@@ -262,7 +286,7 @@ class OfficeWorld {
     cv.width = 512; cv.height = 288;
     this.cctvCtx = cv.getContext("2d");
     this.cctvTex = new THREE.CanvasTexture(cv);
-    const hero = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.9), new THREE.MeshBasicMaterial({ map: this.cctvTex, color: new THREE.Color(1.8, 1.8, 1.8) }));
+    const hero = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.9), new THREE.MeshBasicMaterial({ map: this.cctvTex, color: new THREE.Color(2.6, 2.6, 2.6) }));
     hero.position.set(-7.95, 1.8, -10);
     hero.rotation.y = Math.PI / 2;
     r.add(hero);
@@ -283,7 +307,7 @@ class OfficeWorld {
     const liftFrame = box(2.6, 3.4, 0.3, darkM);
     liftFrame.position.set(0, 1.7, -30.1);
     r.add(liftFrame);
-    const liftIn = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 3.0), glow("#66e0a0", 1.1));
+    const liftIn = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 3.0), glow("#7cf0b4", 2.2));
     liftIn.position.set(0, 1.6, -30.2);
     r.add(liftIn);
     const doorM = lam("#8a94a2");
@@ -314,7 +338,7 @@ class OfficeWorld {
     exitLeaf.castShadow = true;
     this.exitDoor.add(exitLeaf);
     r.add(this.exitDoor);
-    const exitSign = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.24), glow("#40ff70", 2.0));
+    const exitSign = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.24), glow("#40ff70", 2.8));
     exitSign.position.set(-2.24, 2.7, -24);
     exitSign.rotation.y = Math.PI / 2;
     r.add(exitSign);
@@ -332,19 +356,20 @@ class OfficeWorld {
       slat.rotation.x = 0.5;
       r.add(slat);
     }
-    const ventGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.4), glow("#9fd8ff", 0.35));
+    const ventGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.4), glow("#9fd8ff", 0.7));
     ventGlow.rotation.x = Math.PI / 2;
     ventGlow.position.set(0, 3.31, -20);
     r.add(ventGlow);
 
-    // zombies (shots 6/7/10)
-    const zShirts = ["#4a5a48", "#5a4a44", "#44525a", "#525a44"];
+    // zombies + workers as bridge-style flat character cards (cast.ts): yaw-only billboards + contact blobs
+    this.pool = new Pool();
     for (let i = 0; i < 4; i++) {
-      const z = figure(zShirts[i], "#9fbf8f", true);
-      z.g.position.set(-0.9 + i * 0.6, 0, -18);
-      z.g.rotation.y = Math.PI; // face +z (towards camera)
-      r.add(z.g);
-      this.zombies.push(z);
+      const a = new Actor(r), b = new Fx(r);
+      this.zombieCards.push({ a, fx: b, i });
+    }
+    for (const [x, z, wi] of this.workerSpots) {
+      const a = new Actor(r), b = new Fx(r);
+      this.workerCards.push({ a, fx: b, i: wi, x, z });
     }
 
     // lights: moonlight (only shadow caster) + hemisphere fill
@@ -440,19 +465,50 @@ class OfficeWorld {
       if (this.liftL) this.liftL.position.x = -0.45 - o;
       if (this.liftR) this.liftR.position.x = 0.45 + o;
     }
-    if (id === 7) { // zombies walk toward camera
+    if (id === 7) { // zombies walk toward camera: bridge-style cards, per-zombie speed & phase, roll while walking
       const pr = ss(local / 249);
-      this.zombies.forEach((z, i) => {
-        const zz = -18 + 12 * pr;
-        z.g.position.set(-0.9 + i * 0.6 + Math.sin(pr * Math.PI) * 0.2 * (i % 2 ? 1 : -1), Math.sin(local * 0.13 + i) * 0.05, zz);
-        z.g.rotation.y = Math.PI + Math.sin(local * 0.06 + i * 2) * 0.06;
+      this.zombieCards.forEach((zc, i) => {
+        const speed = 0.115 + (i % 3) * 0.018;            // rad/frame -> per-zombie walk speed
+        const ph = ((local * speed) / (Math.PI * 2) + i * 0.29) % 1;
+        const x = -1.15 + i * 0.62 + (i % 2 ? 0.14 : -0.1) + Math.sin(pr * Math.PI) * 0.2 * (i % 2 ? 1 : -1);
+        const zz = -18 - i * 0.45 + 12 * pr;
+        const bob = Math.abs(Math.sin(ph * Math.PI * 2)) * 0.06;
+        const blink = ((Math.floor(local / 45) + i) % 3 === 0 && local % 45 < 4);
+        const d = cam.position.distanceTo(tmpV.set(x, 1.2, zz));
+        const card = cardOf("zombie", i, ph, ZOM_EXPR[i % 4], blink, Math.sin(ph * Math.PI * 2 + i) * 2, d);
+        zc.a.r = this.pool!.req(card.key, card.w, card.h, card.k, card.draw);
+        const br = blobReq();
+        zc.fx.r = this.pool!.req(br.key, br.cw, br.ch, 1, br.draw);
+        zc.a.mesh.visible = true; zc.fx.mesh.visible = true;
+        zc.a.mesh.position.set(x, bob, zz);
+        zc.a.mesh.rotation.y = Math.atan2(cam.position.x - x, cam.position.z - zz);
+        zc.a.mesh.rotation.z = (Math.sin(ph * Math.PI * 2 + i * 1.3) * 2 * Math.PI) / 180;
+        zc.fx.mesh.position.set(x, 0.02, zz);
       });
+    } else {
+      this.zombieCards.forEach((zc) => { zc.a.mesh.visible = false; zc.fx.mesh.visible = false; });
     }
+    // office workers: idle sway, varied shirts (visible in the open-office shots)
+    this.workerCards.forEach((wc, i) => {
+      const t = f * 0.021 + i * 1.9;
+      const blink = ((Math.floor(f / 50) + i) % 4 === 0 && f % 50 < 4);
+      const d = cam.position.distanceTo(tmpV.set(wc.x, 1.2, wc.z));
+      const card = cardOf("worker", wc.i, 0, WK_EXPR[wc.i % 3], blink, Math.sin(t) * 1.2, d);
+      wc.a.r = this.pool!.req(card.key, card.w, card.h, card.k, card.draw);
+      const br = blobReq();
+      wc.fx.r = this.pool!.req(br.key, br.cw, br.ch, 1, br.draw);
+      wc.a.mesh.visible = true; wc.fx.mesh.visible = true;
+      wc.a.mesh.position.set(wc.x, 0, wc.z);
+      wc.a.mesh.rotation.y = Math.atan2(cam.position.x - wc.x, cam.position.z - wc.z);
+      wc.a.mesh.rotation.z = (Math.sin(t * 0.7) * 1.5 * Math.PI) / 180;
+      wc.fx.mesh.position.set(wc.x, 0.02, wc.z);
+    });
+    if (this.pool) { this.pool.flush(); for (const zc of this.zombieCards) zc.a.bind(), zc.fx.bind(); for (const wc of this.workerCards) wc.a.bind(), wc.fx.bind(); }
     if (id === 9) { // exit door swings shut, red pulse
       const shut = ss((local - 10) / 120);
       this.exitDoor.rotation.y = -0.9 * (1 - shut);
       const pulse = Math.sin(local * 0.35) * 0.5 + 0.5;
-      this.exitRed.intensity = 0.4 + 2.6 * pulse;
+      this.exitRed.intensity = 0.6 + 3.4 * pulse;
     } else {
       this.exitRed.intensity = 0;
     }
@@ -490,6 +546,7 @@ class OfficeWorld {
 }
 
 const fwd = new THREE.Vector3();
+const tmpV = new THREE.Vector3();
 
 const dprOverride = () => (getInputProps() as { post?: { dpr?: number } }).post?.dpr;
 
@@ -550,11 +607,55 @@ export const layersAt = (f: number) => {
   return out;
 };
 
+// ---------------- subtitles (Indonesian, burned in, outside ShotView so they cover crossfades) ----------------
+const SUB_LINES: { a: number; b: number; text: string }[] = [
+  { a: 0, b: 190, text: "Jam sembilan malam. Gedung kantor seharusnya kosong." },
+  { a: 190, b: 370, text: "Tapi masih ada 37 kartu absen yang belum pulang." },
+  { a: 370, b: 540, text: "Lantai tujuh melapor: ada rekan yang masih 'rapat' di ruang kosong." },
+  { a: 540, b: 720, text: "Security membuka CCTV. Ruangan itu tidak pernah punya jadwal rapat." },
+  { a: 720, b: 900, text: "Lampu mati satu per satu, dari lantai paling bawah." },
+  { a: 900, b: 1080, text: "Jam sebelas. Lift berhenti sendiri di lantai tiga belas." },
+  { a: 1080, b: 1330, text: "Orang-orang yang keluar memakai kartu identitas yang sama persis." },
+  { a: 1330, b: 1520, text: "AC gedung memutar udara yang sama ke 20 lantai." },
+  { a: 1520, b: 1700, text: "Mereka hanya ikut rapat yang tidak pernah dijadwalkan." },
+  { a: 1700, b: 2035, text: "CCTV masih merekam. Angka yang belum pulang... bertambah satu." },
+];
+
+const Subtitle: React.FC<{ f: number }> = ({ f }) => {
+  const { height } = useVideoConfig();
+  const line = SUB_LINES.find((l) => f >= l.a && f < l.b);
+  if (!line) return null;
+  const FADE = 8;
+  const inA = Math.min(1, (f - line.a + 1) / FADE);
+  const outA = Math.min(1, (line.b - f) / FADE);
+  const alpha = Math.min(inA, outA);
+  return (
+    <AbsoluteFill style={{ justifyContent: "flex-end", alignItems: "center", paddingBottom: "8%", pointerEvents: "none" }}>
+      <div
+        style={{
+          opacity: alpha,
+          fontFamily: "Arial, Helvetica, sans-serif",
+          fontWeight: 700,
+          fontSize: height * 0.03,
+          lineHeight: 1.25,
+          color: "#ffffff",
+          textAlign: "center",
+          maxWidth: "88%",
+          textShadow: "0 0 4px #000, 2px 2px 0 #000, -2px 2px 0 #000, 2px -2px 0 #000, -2px -2px 0 #000, 0 3px 8px rgba(0,0,0,0.9)",
+        }}
+      >
+        {line.text}
+      </div>
+    </AbsoluteFill>
+  );
+};
+
 export const OfficeShort: React.FC = () => {
   const f = useCurrentFrame();
   return (
     <AbsoluteFill style={{ background: "#04060a" }}>
       {layersAt(f).map((l, i) => <ShotView key={i ? "over" : "base"} id={l.id} alpha={l.alpha} />)}
+      <Subtitle f={f} />
       <Audio src={staticFile("voice.mp3")} />
     </AbsoluteFill>
   );
