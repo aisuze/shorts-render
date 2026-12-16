@@ -1,0 +1,23 @@
+name: Diag speed
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm install
+      - name: Render 60 frames verbose
+        run: |
+          mkdir -p out
+          start=$(date +%s)
+          npx remotion render src/Root.tsx BridgeShort out/diag.mp4 --scale=0.35 --frames=0-59 --concurrency=2 2>&1 | tail -25
+          end=$(date +%s)
+          echo "DURASI: $((end-start)) detik untuk 60 frame"
+      - uses: actions/upload-artifact@v4
+        with: { name: diag, path: out/diag.mp4 }
