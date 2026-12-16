@@ -1,4 +1,4 @@
-name: Diag speed 2
+name: Diag speed 3
 
 on:
   workflow_dispatch:
@@ -12,14 +12,21 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
       - run: npm install
-      - name: Render 60 frames swiftshader
+      - name: Render try swiftshader then angle
         run: |
           mkdir -p out
-          start=$(date +%s)
-          set -o pipefail
-          npx remotion render src/Root.tsx BridgeShort out/diag.mp4 --scale=0.35 --frames=0-59 --concurrency=2 --gl=swiftshader --timeout=180000 2>&1 | tail -30
-          end=$(date +%s)
-          echo "DURASI: $((end-start)) detik untuk 60 frame"
-          ls -la out/
+          npx remotion render src/Root.tsx BridgeShort out/diag.mp4 --scale=0.35 --frames=0-59 --concurrency=2 --gl=swiftshader --timeout=120000 --log=error > render.log 2>&1
+          if [ ! -f out/diag.mp4 ]; then
+            echo "=== swiftshader gagal, errornya:"
+            grep -aE "Error|error|WebGL" render.log | grep -av "at " | head -10
+            echo "=== coba angle:"
+            npx remotion render src/Root.tsx BridgeShort out/diag.mp4 --scale=0.35 --frames=0-59 --concurrency=2 --gl=angle --timeout=120000 --log=error > render2.log 2>&1
+            if [ ! -f out/diag.mp4 ]; then
+              echo "=== angle juga gagal:"
+              grep -aE "Error|error|WebGL" render2.log | grep -av "at " | head -10
+              tail -40 render2.log
+            fi
+          fi
+          ls -la out/ 2>/dev/null
       - uses: actions/upload-artifact@v4
-        with: { name: diag2, path: out/diag.mp4, if-no-files-found: warn }
+        with: { name: diag3, path: out/diag.mp4, if-no-files-found: warn }
