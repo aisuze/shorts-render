@@ -1,0 +1,18 @@
+{
+  "name": "shorts-render",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "render": "remotion render src/Root.tsx BridgeShort out/bridge.mp4 --scale=0.5 --concurrency=2 --timeout=600000 --log=error" },
+  "dependencies": {
+    "@react-three/fiber": "^9.0.0",
+    "@react-three/postprocessing": "^3.0.0",
+    "@remotion/cli": "4.0.550",
+    "@remotion/three": "4.0.550",
+    "postprocessing": "^6.36.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "remotion": "4.0.550",
+    "three": "^0.170.0"
+  },
+  "devDependencies": { "typescript": "^5.6.0", "@types/react": "^19.0.0" }
+}

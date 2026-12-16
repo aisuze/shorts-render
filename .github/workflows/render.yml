@@ -1,0 +1,38 @@
+name: Render Bridge Short
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install dependencies
+        run: npm install
+      - name: Render (with retry)
+        run: |
+          mkdir -p out
+          for attempt in 1 2 3; do
+            echo "=== attempt $attempt ==="
+            if npx remotion render src/Root.tsx BridgeShort out/bridge.mp4 --scale=0.5 --concurrency=2 --timeout=600000 --log=error; then
+              if [ -f out/bridge.mp4 ] && [ $(stat -c%s out/bridge.mp4) -gt 1000000 ]; then echo RENDER_OK; break; fi
+            fi
+            rm -f out/bridge.mp4
+            sleep 5
+          done
+          ls -la out/
+          [ -f out/bridge.mp4 ] && [ $(stat -c%s out/bridge.mp4) -gt 1000000 ] || exit 1
+      - name: Upload video
+        uses: actions/upload-artifact@v4
+        with:
+          name: bridge-short
+          path: out/bridge.mp4
+          retention-days: 3
