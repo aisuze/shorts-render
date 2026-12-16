@@ -20,33 +20,36 @@ jobs:
         run: |
           mkdir -p out
           S0=$(( ${{ matrix.seg }} * 400 )); S1=$(( S0 + 399 ))
-          if [ "${{ matrix.seg }}" = "5" ]; then S1=2024; fi
+          if [ "${{ matrix.seg }}" = "5" ]; then S1=2034; fi
           echo "frames $S0-$S1"
-          npx remotion render src/Root.tsx BridgeShort out/seg${{ matrix.seg }}.mp4 --scale=0.5 --frames=$S0-$S1 --concurrency=2 --timeout=60000 --log=error
+          npx remotion render src/Root.tsx OfficeShort out/office-seg${{ matrix.seg }}.mp4 --scale=0.5 --frames=$S0-$S1 --concurrency=2 --timeout=60000 --log=error
           ls -la out/
       - uses: actions/upload-artifact@v4
         with:
-          name: seg${{ matrix.seg }}
-          path: out/seg${{ matrix.seg }}.mp4
+          name: office-seg${{ matrix.seg }}
+          path: out/office-seg${{ matrix.seg }}.mp4
 
   concat:
     needs: render
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Download all segments
         uses: actions/download-artifact@v4
         with:
           path: segs
-      - name: Concat with ffmpeg
+      - name: Concat with ffmpeg + mux narration
         run: |
           ls -la segs/ segs/*/
-          for i in 0 1 2 3 4 5; do cp segs/seg$i/seg$i.mp4 ./seg$i.mp4; done
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
-          ffmpeg -y -loglevel error -i seg0.mp4 -i seg1.mp4 -i seg2.mp4 -i seg3.mp4 -i seg4.mp4 -i seg5.mp4 \
+          for i in 0 1 2 3 4 5; do cp segs/office-seg$i/office-seg$i.mp4 ./office-seg$i.mp4; done
+          ffmpeg -y -loglevel error -i office-seg0.mp4 -i office-seg1.mp4 -i office-seg2.mp4 -i office-seg3.mp4 -i office-seg4.mp4 -i office-seg5.mp4 \
             -filter_complex "[0:v][1:v][2:v][3:v][4:v][5:v]concat=n=6:v=1:a=0[outv]" \
-            -map "[outv]" -c:v libx264 -preset fast -crf 20 bridge-final.mp4
-          ls -la bridge-final.mp4
+            -map "[outv]" -c:v libx264 -preset fast -crf 20 office-concat.mp4
+          ffmpeg -y -loglevel error -i office-concat.mp4 -i public/voice.mp3 \
+            -map 0:v -map 1:a -c:v copy -c:a aac -shortest office-final.mp4
+          ls -la office-final.mp4
       - uses: actions/upload-artifact@v4
         with:
-          name: bridge-final
-          path: bridge-final.mp4
+          name: office-final
+          path: office-final.mp4
