@@ -17,7 +17,6 @@ import { twoTone, TONE, CHAR } from "./shade";
 import { Pool, Actor, Fx, cardOf, blobReq, ZOM_EXPR, WK_EXPR } from "./cast";
 
 export const OFFICE_FRAMES = 2035;
-const XFADE = 6;
 const SHOT_STARTS = [0, 190, 370, 540, 720, 900, 1080, 1330, 1520, 1700, OFFICE_FRAMES];
 
 type PostToggles = { ink: boolean; lens: boolean; pre: boolean; bloom: boolean; grade: boolean; grain: boolean };
@@ -439,13 +438,20 @@ class OfficeWorld {
       cam.position.y += Math.sin(f * 0.9 + 1) * 0.015;
       cam.rotation.z += Math.sin(f * 0.5) * 0.002;
     }
+    // CCTV digital glitch: deterministic every-37-frames burst on shots 4 & 10
+    const glitch = (id === 4 || id === 10) && f % 37 < 2;
+    if (glitch) {
+      cam.position.x += f % 7 === 0 ? 0.03 : -0.03;
+      cam.position.y += f % 5 === 0 ? 0.02 : -0.02;
+    }
 
     // shot animation
     if (id === 4 || id === 10) {
       const fm = this.flickerMat;
       if (fm) {
         const on = f % 9 < 4 || Math.sin(f * 2.3) > 0.4;
-        fm.color.copy(this.flickerBase).multiplyScalar(on ? 1 : 0.15);
+        if (glitch) fm.color.setRGB(2.4, 0.15, 0.15); // invert-ish red glitch burst
+        else fm.color.copy(this.flickerBase).multiplyScalar(on ? 1 : 0.15);
       }
     }
     if (id === 5) { // ceiling panels die one by one: panel k off when local seconds > k*1.2, flicker before
@@ -538,6 +544,14 @@ class OfficeWorld {
         g.fillText("BELUM PULANG: " + n, 28, 70);
         g.strokeStyle = "#39e07a";
         g.strokeRect(8, 8, 496, 272);
+        // static noise lines on glitch frames
+        if (f % 37 < 2) {
+          for (let i = 0; i < 16; i++) {
+            const y = (f * 13 + i * 29) % 288;
+            g.fillStyle = i % 2 ? "rgba(255,255,255,0.55)" : "rgba(0,0,0,0.65)";
+            g.fillRect(0, y, 512, 2 + (i % 3));
+          }
+        }
         tex.needsUpdate = true;
       }
     }
@@ -595,16 +609,25 @@ const ShotView: React.FC<{ id: number; alpha: number }> = ({ id, alpha }) => (
   </AbsoluteFill>
 );
 
-/** crossfade layers: during the first XFADE frames of shot i, stack shot i-1 under shot i */
+/** layer management: single shot per frame — cuts are hard; boundary fades handled by fadeBlackAt overlay */
 export const layersAt = (f: number) => {
   let i = 0;
   while (i < SHOT_STARTS.length - 2 && f >= SHOT_STARTS[i + 1]) i++;
-  const out = [{ id: i + 1, alpha: 1 }];
-  if (i > 0 && f < SHOT_STARTS[i] + XFADE) {
-    out[0] = { id: i, alpha: 1 };
-    out.push({ id: i + 1, alpha: (f - SHOT_STARTS[i] + 1) / XFADE });
+  return [{ id: i + 1, alpha: 1 }];
+};
+
+// fade-to-black around every shot boundary EXCEPT the hard cuts at 900 (elevator opens) and 1080 (zombies walk)
+const HARD_CUTS = new Set([900, 1080]);
+const FADE_B = 8;
+export const fadeBlackAt = (f: number) => {
+  let a = 0;
+  for (const b of SHOT_STARTS.slice(1, -1)) {
+    if (HARD_CUTS.has(b)) continue;
+    const d = b - f;
+    if (d > 0 && d <= FADE_B) a = Math.max(a, 1 - d / FADE_B);
+    else if (f >= b && f - b < FADE_B) a = Math.max(a, 1 - (f - b) / FADE_B);
   }
-  return out;
+  return a;
 };
 
 // ---------------- subtitles (Indonesian, burned in, outside ShotView so they cover crossfades) ----------------
@@ -650,11 +673,61 @@ const Subtitle: React.FC<{ f: number }> = ({ f }) => {
   );
 };
 
+// intro title card (frames 20-160), above video, below subtitles
+const IntroTitle: React.FC<{ f: number }> = ({ f }) => {
+  const { height } = useVideoConfig();
+  const alpha = Math.min(Math.max(0, (f - 20) / 20), Math.max(0, (160 - f) / 20));
+  if (alpha <= 0) return null;
+  return (
+    <AbsoluteFill style={{ justifyContent: "center", alignItems: "center", pointerEvents: "none" }}>
+      <div style={{ textAlign: "center", opacity: alpha }}>
+        <div
+          style={{
+            fontFamily: "Arial, Helvetica, sans-serif",
+            fontWeight: 700,
+            fontSize: height * 0.1,
+            letterSpacing: "0.12em",
+            color: "#ffffff",
+            textShadow: "0 0 18px rgba(255,40,40,0.85), 0 0 42px rgba(180,0,0,0.6), 0 2px 6px rgba(0,0,0,0.9)",
+          }}
+        >
+          37 KARTU
+        </div>
+        <div
+          style={{
+            fontFamily: "Arial, Helvetica, sans-serif",
+            fontSize: height * 0.04,
+            letterSpacing: "0.18em",
+            color: "#e8dcd0",
+            marginTop: height * 0.02,
+            textShadow: "0 0 10px rgba(150,0,0,0.7), 0 1px 4px rgba(0,0,0,0.9)",
+          }}
+        >
+          sebuah kisah kantor malam
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
 export const OfficeShort: React.FC = () => {
   const f = useCurrentFrame();
   return (
     <AbsoluteFill style={{ background: "#04060a" }}>
       {layersAt(f).map((l, i) => <ShotView key={i ? "over" : "base"} id={l.id} alpha={l.alpha} />)}
+      <IntroTitle f={f} />
+      {/* red twist vignette, frames 1700+ */}
+      {f >= 1700 ? (
+        <AbsoluteFill
+          style={{
+            background: "rgba(120,0,0,0.18)",
+            opacity: 0.12 + 0.06 * Math.sin(f * 0.05),
+            pointerEvents: "none",
+          }}
+        />
+      ) : null}
+      {/* fade-to-black shot transitions */}
+      <AbsoluteFill style={{ background: "#000", opacity: fadeBlackAt(f), pointerEvents: "none" }} />
       <Subtitle f={f} />
       <Audio src={staticFile("voice.mp3")} />
     </AbsoluteFill>
