@@ -19,15 +19,14 @@ jobs:
       - name: Render segment ${{ matrix.seg }}
         run: |
           mkdir -p out
-          S0=$(( ${{ matrix.seg }} * 400 )); S1=$(( S0 + 399 ))
-          if [ "${{ matrix.seg }}" = "5" ]; then S1=2034; fi
+          S0=$(( ${{ matrix.seg }} * 280 )); S1=$(( S0 + 279 ))
           echo "frames $S0-$S1"
-          npx remotion render src/Root.tsx OfficeShort out/office-seg${{ matrix.seg }}.mp4 --scale=0.5 --frames=$S0-$S1 --concurrency=2 --timeout=60000 --log=error
+          npx remotion render src/Root.tsx StoreShort out/store-seg${{ matrix.seg }}.mp4 --scale=0.5 --frames=$S0-$S1 --concurrency=2 --timeout=60000 --log=error
           ls -la out/
       - uses: actions/upload-artifact@v4
         with:
-          name: office-seg${{ matrix.seg }}
-          path: out/office-seg${{ matrix.seg }}.mp4
+          name: store-seg${{ matrix.seg }}
+          path: out/store-seg${{ matrix.seg }}.mp4
 
   concat:
     needs: render
@@ -42,14 +41,14 @@ jobs:
         run: |
           ls -la segs/ segs/*/
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
-          for i in 0 1 2 3 4 5; do cp segs/office-seg$i/office-seg$i.mp4 ./office-seg$i.mp4; done
-          ffmpeg -y -loglevel error -i office-seg0.mp4 -i office-seg1.mp4 -i office-seg2.mp4 -i office-seg3.mp4 -i office-seg4.mp4 -i office-seg5.mp4 \
+          for i in 0 1 2 3 4 5; do cp segs/store-seg$i/store-seg$i.mp4 ./store-seg$i.mp4; done
+          ffmpeg -y -loglevel error -i store-seg0.mp4 -i store-seg1.mp4 -i store-seg2.mp4 -i store-seg3.mp4 -i store-seg4.mp4 -i store-seg5.mp4 \
             -filter_complex "[0:v][1:v][2:v][3:v][4:v][5:v]concat=n=6:v=1:a=0[outv]" \
-            -map "[outv]" -c:v libx264 -preset fast -crf 20 office-concat.mp4
-          ffmpeg -y -loglevel error -i office-concat.mp4 -i public/voice.mp3 \
-            -map 0:v -map 1:a -c:v copy -c:a aac -shortest office-final.mp4
-          ls -la office-final.mp4
+            -map "[outv]" -c:v libx264 -preset fast -crf 20 store-concat.mp4
+          ffmpeg -y -loglevel error -i store-concat.mp4 -i public/voice.mp3 \
+            -map 0:v -map 1:a -c:v copy -c:a aac -shortest store-final.mp4
+          ls -la store-final.mp4
       - uses: actions/upload-artifact@v4
         with:
-          name: office-final
-          path: office-final.mp4
+          name: store-final
+          path: store-final.mp4
